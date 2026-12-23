@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PWA Packer (Minimal Inject)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+        .step-card { background: white; border-radius: 1rem; box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1); border: 1px solid #e2e8f0; }
+    </style>
+
+  <!-- PWA Essential Settings (Auto-generated) -->
+  <link rel="manifest" href="manifest.json">
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('sw.js');
+      });
+    }
+  </script>
+</head>
+<body class="min-h-screen py-12 px-4">
+
+    <div class="max-w-xl mx-auto space-y-8">
+        <div class="text-center">
+            <h1 class="text-3xl font-bold text-slate-900">📦 PWA Minimal Packer</h1>
+            <p class="text-slate-500 mt-2 text-sm">ファイルと画像を添付するだけでPWAに最低限必要なファイルに変換します。</p>
+        </div>
+
+        <div class="step-card p-8">
+            <div class="space-y-6">
+                <!-- App Name Input -->
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">アプリ名</label>
+                    <input type="text" id="appName" placeholder="My Awesome PWA" class="w-full px-4 py-3 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all">
+                </div>
+
+                <div class="grid grid-cols-1 gap-6">
+                    <!-- HTML File Input -->
+                    <div>
+                        <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">HTMLファイル (ソース)</label>
+                        <div class="relative border-2 border-dashed border-slate-200 rounded-xl p-4 hover:border-blue-400 transition-colors">
+                            <input type="file" id="htmlFile" accept=".html" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+                            <div class="text-center">
+                                <span id="htmlFileName" class="text-sm text-slate-600 italic">ファイルを選択してください</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Icon File Input -->
+                    <div>
+                        <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">アイコン画像 (512x512に変換されます)</label>
+                        <div class="relative border-2 border-dashed border-slate-200 rounded-xl p-4 hover:border-blue-400 transition-colors">
+                            <input type="file" id="iconFile" accept="image/*" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+                            <div class="text-center">
+                                <span id="iconFileName" class="text-sm text-slate-600 italic">画像を選択してください</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="status" class="hidden p-4 rounded-xl text-sm font-medium"></div>
+
+                <button id="buildBtn" class="w-full bg-slate-900 hover:bg-black text-white font-bold py-4 rounded-xl transition-all shadow-xl flex items-center justify-center gap-2">
+                    <span id="btnText">PWAパッケージ(ZIP)を作成</span>
+                </button>
+            </div>
+        </div>
+
+        <div class="text-center space-y-2">
+            <p class="text-xs text-slate-400">※ 元のHTMLの <code>&lt;/head&gt;</code> の直前に、manifestとJSの最小限のリンクのみを挿入します。</p>
+            <p class="text-xs text-slate-400">※ Viewport設定やCSS等、レイアウトに関するコードは一切追加・変更しません。</p>
+        </div>
+    </div>
+
+    <canvas id="canvas" class="hidden"></canvas>
+
+    <script>
+        const htmlFile = document.getElementById('htmlFile');
+        const iconFile = document.getElementById('iconFile');
+        const htmlFileName = document.getElementById('htmlFileName');
+        const iconFileName = document.getElementById('iconFileName');
+        const buildBtn = document.getElementById('buildBtn');
+        const statusDiv = document.getElementById('status');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        htmlFile.onchange = (e) => { htmlFileName.textContent = e.target.files[0]?.name || 'ファイルを選択してください'; };
+        iconFile.onchange = (e) => { iconFileName.textContent = e.target.files[0]?.name || '画像を選択してください'; };
+
+        function showStatus(msg, type = 'info') {
+            statusDiv.textContent = msg;
+            statusDiv.className = `p-4 rounded-xl text-sm font-medium ${type === 'error' ? 'bg-red-50 text-red-600' : (type === 'success' ? 'bg-green-50 text-green-600' : 'bg-blue-50 text-blue-600')}`;
+            statusDiv.classList.remove('hidden');
+        }
+
+        async function processIcon(file) {
+            return new Promise((resolve) => {
+                const img = new Image();
+                img.onload = () => {
+                    canvas.width = 512;
+                    canvas.height = 512;
+                    ctx.clearRect(0, 0, 512, 512); // 透明度を維持
+                    
+                    const scale = Math.min(512 / img.width, 512 / img.height);
+                    const x = (512 - img.width * scale) / 2;
+                    const y = (512 - img.height * scale) / 2;
+                    ctx.drawImage(img, x, y, img.width * scale, img.height * scale);
+                    
+                    canvas.toBlob(blob => resolve(blob), 'image/png');
+                };
+                img.src = URL.createObjectURL(file);
+            });
+        }
+
+        buildBtn.onclick = async () => {
+            const name = document.getElementById('appName').value.trim() || 'PWA App';
+            const hFile = htmlFile.files[0];
+            const iFile = iconFile.files[0];
+
+            if (!hFile || !iFile) {
+                showStatus('HTMLファイルと画像ファイルの両方を選択してください', 'error');
+                return;
+            }
+
+            try {
+                showStatus('パッケージング中...');
+                const zip = new JSZip();
+
+                // 1. アイコンの生成 (512x512 PNG)
+                const iconBlob = await processIcon(iFile);
+                zip.file("icon-512.png", iconBlob);
+
+                // 2. マニフェストファイルの生成 (最小限)
+                const manifest = {
+                    "name": name,
+                    "short_name": name,
+                    "start_url": "index.html",
+                    "display": "standalone",
+                    "icons": [
+                        {
+                            "src": "icon-512.png",
+                            "sizes": "512x512",
+                            "type": "image/png",
+                            "purpose": "any maskable"
+                        }
+                    ]
+                };
+                zip.file("manifest.json", JSON.stringify(manifest, null, 2));
+
+                // 3. Service Workerの生成
+                zip.file("sw.js", `
+const CACHE_NAME = 'pwa-cache-v1';
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(['./', 'index.html', 'manifest.json', 'icon-512.png'])));
+});
+self.addEventListener('fetch', (e) => {
+  e.respondWith(caches.match(e.request).then((res) => res || fetch(e.request)));
+});`);
+
+                // 4. HTMLの加工 (余計なmetaは追加せず、manifestとSW登録コードのみを挿入)
+                const reader = new FileReader();
+                reader.onload = async (event) => {
+                    let htmlContent = event.target.result;
+                    
+                    const pwaInjection = `
+  <!-- PWA Essential Settings (Auto-generated) -->
+  <link rel="manifest" href="manifest.json">
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('sw.js');
+      });
+    }
+  <` + `/script>
+`;
+
+                    // </head> タグの直前に挿入。なければ先頭に。
+                    if (htmlContent.includes('</head>')) {
+                        htmlContent = htmlContent.replace('</head>', pwaInjection + '</head>');
+                    } else {
+                        htmlContent = pwaInjection + htmlContent;
+                    }
+
+                    zip.file("index.html", htmlContent);
+
+                    // 5. ZIPの書き出し
+                    const content = await zip.generateAsync({type: "blob"});
+                    const url = URL.createObjectURL(content);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `pwa_package_${Date.now()}.zip`;
+                    a.click();
+                    
+                    showStatus('完了しました！ZIPをダウンロードしました。', 'success');
+                };
+                reader.readAsText(hFile);
+
+            } catch (err) {
+                showStatus('エラーが発生しました: ' + err.message, 'error');
+            }
+        };
+    </script>
+</body>
+</html>
